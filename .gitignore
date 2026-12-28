@@ -1,0 +1,10 @@
+*.db
+*.sha256
+*.log
+*-state.json
+*.env
+apps.json
+config-backups/
+nas-config-backups/
+.staging-*
+__pycache__/

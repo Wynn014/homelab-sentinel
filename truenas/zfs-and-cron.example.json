@@ -1,0 +1,60 @@
+{
+  "cron_job_watchdog": {
+    "method": "cronjob.create",
+    "note": "Runs every 5 minutes as root. Stored in the TrueNAS config database, so it survives OS upgrades.",
+    "payload": {
+      "enabled": true,
+      "user": "root",
+      "command": "/usr/bin/python3 /mnt/YOUR_POOL/homes/YOUR_USER/homelab-ops/nas-self-heal.py",
+      "description": "Local zero-AI TrueNAS app, SMB, and pool watchdog with daily config backup",
+      "schedule": {
+        "minute": "*/5",
+        "hour": "*",
+        "dom": "*",
+        "month": "*",
+        "dow": "*"
+      },
+      "stdout": false,
+      "stderr": true
+    }
+  },
+  "snapshot_task_homes": {
+    "method": "pool.snapshottask.create",
+    "note": "Daily recursive snapshots of YOUR_POOL/homes at 00:15, kept for 2 weeks (14 days).",
+    "payload": {
+      "dataset": "YOUR_POOL/homes",
+      "recursive": true,
+      "lifetime_value": 2,
+      "lifetime_unit": "WEEK",
+      "enabled": true,
+      "exclude": [],
+      "naming_schema": "auto-homes-%Y-%m-%d_%H-%M",
+      "allow_empty": true,
+      "schedule": {
+        "minute": "15",
+        "hour": "0",
+        "dom": "*",
+        "month": "*",
+        "dow": "*",
+        "begin": "00:00",
+        "end": "23:59"
+      }
+    }
+  },
+  "scrub_task": {
+    "method": "pool.scrub.create",
+    "note": "Weekly scrub of YOUR_POOL on Sunday at 00:00, with a 35-day threshold. Replace pool with the numeric pool id from: midclt call pool.query",
+    "payload": {
+      "pool": "YOUR_POOL",
+      "threshold": 35,
+      "enabled": true,
+      "schedule": {
+        "minute": "00",
+        "hour": "00",
+        "dom": "*",
+        "month": "*",
+        "dow": "7"
+      }
+    }
+  }
+}

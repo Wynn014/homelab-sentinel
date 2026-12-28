@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bash syntax check
+        run: bash -n arch/safe-update.sh
+      - name: Safe-update self-test
+        run: bash arch/safe-update.sh --self-test
+      - name: Python compile check
+        run: python3 -m py_compile truenas/nas-self-heal.py
+      - name: Validate apps example JSON
+        run: python3 -m json.tool truenas/apps.example.json > /dev/null
+      - name: Validate ZFS and cron example JSON
+        run: python3 -m json.tool truenas/zfs-and-cron.example.json > /dev/null
