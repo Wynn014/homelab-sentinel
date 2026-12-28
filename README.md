@@ -6,7 +6,8 @@ Local, zero-AI self-healing for an Arch Linux desktop (Hyprland and Caelestia) a
 
 | Layer | Component | Trigger | What it protects |
 | --- | --- | --- | --- |
-| Arch updates and desktop configs | `arch/safe-update.sh` | On demand, before and during system updates | Atomic SHA-256 backups of Hyprland, Caelestia, Quickshell, and shell configs; stale pacman lock cleanup; Qt and quickshell ABI check; automatic restore on failure |
+| Arch updates and desktop configs | `arch/safe-update.sh` | On demand, before and during system updates | Atomic SHA-256 backups of Hyprland, Caelestia, Quickshell, fcitx5, and shell configs; stale pacman lock cleanup; Qt and quickshell ABI check; automatic restore on failure |
+| Arch nightly backup | `arch/backup-arch.sh` | Nightly systemd user timer | Encrypted restic backup of configs, homelab scripts, and Documents to TrueNAS over SFTP; keeps 7 daily, 4 weekly, 3 monthly snapshots; sends an ntfy alert on success or failure |
 | Arch boot healing | `arch/homelab-boot-heal.service` | Every login, after a 4-second delay | Runs `safe-update.sh --heal-only` so a broken desktop or user service fixes itself after reboot |
 | TrueNAS apps, SMB, and pools | `truenas/nas-self-heal.py` | Every 5 minutes via TrueNAS cron (runs as root, survives OS upgrades) | Restarts stopped or crashed apps (15-minute cooldown), restarts SMB if stopped, checks pool health, saves a daily SHA-256 config DB backup |
 | Home datasets | `truenas/zfs-and-cron.example.json` | Daily recursive ZFS snapshots, 14-day retention | Point-in-time rollback after accidental deletion or corruption |
@@ -16,6 +17,7 @@ Local, zero-AI self-healing for an Arch Linux desktop (Hyprland and Caelestia) a
 
 ```
 arch/safe-update.sh                 Arch update, backup, verify, and auto-heal script
+arch/backup-arch.sh                 Nightly encrypted restic backup of the Arch laptop to TrueNAS
 arch/homelab-boot-heal.service      systemd user unit for boot-time healing
 truenas/nas-self-heal.py            TrueNAS SCALE watchdog and daily config backup
 truenas/apps.example.json           Example list of apps to watch
@@ -66,9 +68,9 @@ Backups are stored in `~/.local/share/homelab-ops/config-backups/` (override the
 ### Walkthrough: safe-update.sh
 
 1. Takes a single-instance `flock` lock and clears a stale `/var/lib/pacman/db.lck` so two updates cannot collide.
-2. Copies the Hyprland, Caelestia, Quickshell, and shell configs into a staging folder, writes a SHA-256 manifest, and atomically renames it into a timestamped backup.
+2. Copies the Hyprland, Caelestia, Quickshell, fcitx5, and shell configs into a staging folder, writes a SHA-256 manifest, and atomically renames it into a timestamped backup.
 3. Runs the system update, then checks whether a Qt upgrade is newer than the quickshell-git build and rebuilds quickshell-git if needed.
-4. Verifies Hyprland config errors, the Caelestia shell, and the configured user services, including from an EXIT trap if the update is interrupted.
+4. Verifies Hyprland config errors, the Caelestia shell (restarted through its supervised user service when installed), the fcitx5 tray setting, and the homelab user services, including from an EXIT trap if the update is interrupted.
 5. If a config fails, it checks the newest backup against its SHA-256 manifest, falls back to an older good snapshot if needed, and restores the file atomically.
 
 ### Walkthrough: homelab-boot-heal.service
@@ -78,6 +80,16 @@ Backups are stored in `~/.local/share/homelab-ops/config-backups/` (override the
 3. Runs `safe-update.sh --heal-only`, which does not update packages.
 4. Checks Hyprland, Caelestia, and the homelab user services, restoring from the latest verified backup if something is broken.
 5. Records each run in the journal: `journalctl --user -u homelab-boot-heal.service`.
+
+### Nightly backup: backup-arch.sh
+
+`arch/backup-arch.sh` makes an encrypted restic backup of `~/.config`, `~/.local/bin/homelab-ops`, and `~/Documents` to TrueNAS over SFTP.
+
+1. Takes a lock so two backups cannot run at the same time, then checks that restic is installed, the password file exists, and TrueNAS is reachable over SSH.
+2. Initializes the restic repo on first run, backs up the sources (skipping caches, logs, and `.git`), and prunes old snapshots (7 daily, 4 weekly, 3 monthly).
+3. Sends an ntfy notification when the backup finishes or fails. Use `--dry-run` to preview without changing anything.
+
+The restic password is read from `~/.config/homelab-ops/restic.key` and is never printed or committed. Set `RESTIC_REPOSITORY`, `NTFY_URL`, and `BACKUP_NTFY_TOPIC` to match your own server; the defaults use placeholders.
 
 ## Quick start: TrueNAS SCALE
 

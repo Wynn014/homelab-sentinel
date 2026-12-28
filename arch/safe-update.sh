@@ -49,6 +49,7 @@ backup_configs() {
     "$HOME/.config/hypr"
     "$HOME/.config/caelestia"
     "$HOME/.config/quickshell"
+    "$HOME/.config/fcitx5"
     "$HOME/.bashrc"
     "$HOME/.bash_profile"
   )
@@ -197,27 +198,77 @@ verify_and_heal() {
     fi
 
     # 4. Verify Caelestia shell is running; relaunch and restore shell.json if needed
-    if ! pgrep -f "qs -c caelestia" >/dev/null 2>&1; then
-      log "  [AUTO-FIX] Caelestia is not running -> launching with caelestia shell start -d..."
-      WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}" XDG_RUNTIME_DIR="/run/user/$uid_num" \
-        HYPRLAND_INSTANCE_SIGNATURE="$his" caelestia shell start -d >/dev/null 2>&1 || true
-      sleep 2
-      if ! pgrep -f "qs -c caelestia" >/dev/null 2>&1; then
-        log "  [AUTO-FIX] Restoring caelestia/shell.json from verified backup and retrying..."
-        atomic_restore_file "caelestia/shell.json" "$HOME/.config/caelestia/shell.json" || true
+    #    Prefer the supervised homelab-caelestia-shell.service (auto-restarts on crash).
+    local caelestia_svc=no
+    if systemctl --user cat homelab-caelestia-shell.service >/dev/null 2>&1; then
+      caelestia_svc=yes
+    fi
+    start_caelestia() {
+      if [ "$caelestia_svc" = yes ]; then
+        systemctl --user reset-failed homelab-caelestia-shell.service >/dev/null 2>&1 || true
+        systemctl --user start homelab-caelestia-shell.service >/dev/null 2>&1 || true
+      else
         WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}" XDG_RUNTIME_DIR="/run/user/$uid_num" \
           HYPRLAND_INSTANCE_SIGNATURE="$his" caelestia shell start -d >/dev/null 2>&1 || true
       fi
+    }
+    caelestia_ok() {
+      if [ "$caelestia_svc" = yes ]; then
+        systemctl --user is-active --quiet homelab-caelestia-shell.service && pgrep -f "qs -c caelestia" >/dev/null 2>&1
+      else
+        pgrep -f "qs -c caelestia" >/dev/null 2>&1
+      fi
+    }
+    if ! caelestia_ok; then
+      log "  [AUTO-FIX] Caelestia is not running -> starting it (supervised service if installed)..."
+      start_caelestia
+      sleep 3
+      if ! caelestia_ok; then
+        log "  [AUTO-FIX] Restoring caelestia/shell.json from verified backup and retrying..."
+        atomic_restore_file "caelestia/shell.json" "$HOME/.config/caelestia/shell.json" || true
+        start_caelestia
+        sleep 3
+      fi
+    fi
+    if caelestia_ok; then
+      if [ "$caelestia_svc" = yes ]; then
+        log "  [OK] Caelestia shell is running under homelab-caelestia-shell.service"
+      else
+        log "  [OK] Caelestia shell is running"
+      fi
     else
-      log "  [OK] Caelestia shell is running"
+      log "  [WARN] Caelestia shell is still not running after auto-heal"
+    fi
+
+    # 4b. Keep the fcitx5 tray icon disabled (it triggered the Quickshell icon-loader crash)
+    local fcitx_cfg="$HOME/.config/fcitx5/config"
+    if [ -f "$fcitx_cfg" ] && grep -q '^0=notificationitem$' "$fcitx_cfg"; then
+      log "  [OK] fcitx5 tray addon (notificationitem) is disabled"
+    elif [ -d "$HOME/.config/fcitx5" ]; then
+      if atomic_restore_file "fcitx5/config" "$fcitx_cfg" && grep -q '^0=notificationitem$' "$fcitx_cfg"; then
+        log "  [AUTO-FIX] Restored fcitx5 config with notificationitem disabled"
+      else
+        mkdir -p "$HOME/.config/fcitx5"
+        if [ -s "$fcitx_cfg" ]; then
+          grep -q '^\[Behavior/DisabledAddons\]$' "$fcitx_cfg" || printf '\n[Behavior/DisabledAddons]\n' >> "$fcitx_cfg"
+          grep -q '^0=notificationitem$' "$fcitx_cfg" || sed -i '/^\[Behavior\/DisabledAddons\]$/a 0=notificationitem' "$fcitx_cfg"
+        else
+          printf '[Behavior/DisabledAddons]\n0=notificationitem\n' > "$fcitx_cfg"
+        fi
+        log "  [AUTO-FIX] Re-disabled fcitx5 tray addon (notificationitem)"
+      fi
+    fi
+    local fcitx_autostart="$HOME/.config/autostart/org.fcitx.Fcitx5.desktop"
+    if [ -f /etc/xdg/autostart/org.fcitx.Fcitx5.desktop ] && ! grep -q '^Hidden=true$' "$fcitx_autostart" 2>/dev/null; then
+      mkdir -p "$HOME/.config/autostart"
+      printf '[Desktop Entry]\nType=Application\nName=Fcitx 5\nHidden=true\n' > "$fcitx_autostart"
+      log "  [AUTO-FIX] Re-created user autostart override that hides the plain fcitx5 autostart"
     fi
   fi
 
   # 5. Verify key homelab user services
   if command -v systemctl >/dev/null 2>&1; then
-    # Space-separated list of systemd user services to verify (override with HOMELAB_USER_SERVICES)
-    local user_services="${HOMELAB_USER_SERVICES:-arch-noc.service homelab-remote-listen.service}"
-    for svc in $user_services; do
+    for svc in arch-noc.service homelab-remote-listen.service; do
       if systemctl --user list-unit-files "$svc" >/dev/null 2>&1; then
         if ! systemctl --user is-active --quiet "$svc"; then
           log "  [AUTO-FIX] Restarting $svc..."
